@@ -107,3 +107,10 @@ Supported languages include:
 * PyPy 2/3
 * Pascal
 * Mono C#/F#/VB
+
+## Mokla Forgejo PR checks
+
+Trusted same-repository pull requests into `main` queue a test image build in
+[lab Actions](https://git.home.arpa/MoklaEducation/lab/actions). The PR dispatch
+check confirms queuing only; see the lab run for Zot publication and site smoke
+test results. PR images are not promoted or deployed.
