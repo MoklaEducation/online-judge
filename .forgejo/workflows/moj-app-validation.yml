@@ -1,0 +1,76 @@
+name: DMOJ app validation
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: moj-app-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: dmoj-docker
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Lint with flake8
+        run: |
+          python -m pip install --disable-pip-version-check flake8 flake8-import-order \
+            flake8-future-import flake8-commas flake8-logging-format flake8-quotes
+          flake8
+
+  unit:
+    runs-on: dmoj-docker
+    timeout-minutes: 45
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --user=root --password=root --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install unit test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check wheel
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m pip install --disable-pip-version-check mysqlclient coverage
+          cp .ci.settings.py dmoj/local_settings.py
+      - name: Run Django unit tests
+        run: coverage run --source=. manage.py test judge
+      - name: Generate coverage report
+        run: coverage xml
+
+  styles:
+    runs-on: dmoj-docker
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install style compiler
+        run: npm install --global sass postcss-cli postcss autoprefixer
+      - name: Build style.css
+        run: ./make_style.sh
