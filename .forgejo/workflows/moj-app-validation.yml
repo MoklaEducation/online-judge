@@ -25,7 +25,7 @@ jobs:
           python3 -m venv .venv
           .venv/bin/python -m pip install --disable-pip-version-check flake8 flake8-import-order \
             flake8-future-import flake8-commas flake8-logging-format flake8-quotes
-          .venv/bin/flake8
+          .venv/bin/flake8 --extend-exclude=.venv
 
   unit:
     runs-on: dmoj-docker
@@ -49,7 +49,7 @@ jobs:
         run: |
           python3 -c 'import sys; assert sys.version_info >= (3, 11), sys.version'
           apt-get update
-          apt-get install -y --no-install-recommends build-essential pkg-config default-libmysqlclient-dev python3-venv
+          apt-get install -y --no-install-recommends build-essential pkg-config default-libmysqlclient-dev python3-dev python3-venv
           python3 -m venv .venv
           .venv/bin/python -m pip install --disable-pip-version-check wheel
           .venv/bin/python -m pip install --disable-pip-version-check -r requirements.txt
