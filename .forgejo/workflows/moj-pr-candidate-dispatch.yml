@@ -17,6 +17,7 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number }}
       PR_BASE: ${{ github.event.pull_request.base.sha }}
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_REPOSITORY: ${{ github.repository }}
       LAB_DISPATCH_TOKEN: ${{ secrets.LAB_DMOJ_PR_DISPATCH_TOKEN }}
       LAB_RECIPE_REF: ${{ vars.LAB_DMOJ_PR_RECIPE_REF || 'main' }}
     steps:
@@ -25,10 +26,12 @@ jobs:
           python3 - <<'PY'
           import json, os, re, urllib.error, urllib.request
 
-          number, base, head = (os.environ[key] for key in ("PR_NUMBER", "PR_BASE", "PR_HEAD"))
+          number, base, head, repository = (
+              os.environ[key] for key in ("PR_NUMBER", "PR_BASE", "PR_HEAD", "PR_REPOSITORY")
+          )
           if not re.fullmatch(r"[1-9][0-9]{0,9}", number) or any(
               not re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head)
-          ):
+            ) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
               raise SystemExit("Invalid PR identity")
           token = os.environ["LAB_DISPATCH_TOKEN"]
           if not token:
@@ -39,9 +42,10 @@ jobs:
                   return None
 
           request = urllib.request.Request(
-              "https://git.home.arpa/api/v1/repos/MoklaEducation/lab/actions/workflows/dmoj-pr-candidate.yml/dispatches",
+              "https://git.home.arpa/api/v1/repos/MoklaEducation/lab/actions/workflows/code-pr-candidate.yml/dispatches",
               data=json.dumps({"ref": os.environ["LAB_RECIPE_REF"],
-                               "inputs": {"number": number, "base": base, "head": head}}).encode(),
+                               "inputs": {"repository": repository, "number": number,
+                                          "base": base, "head": head}}).encode(),
               headers={"Authorization": "token " + token, "Content-Type": "application/json"},
           )
           try:

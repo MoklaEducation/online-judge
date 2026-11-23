@@ -28,8 +28,8 @@ class MiscConfig(models.Model):
 def validate_regex(regex):
     try:
         re.compile(regex, re.VERBOSE)
-    except re.error as e:
-        raise ValidationError('Invalid regex: %s' % e.message)
+    except re.error as error:
+        raise ValidationError('Invalid regex: %s' % error)
 
 
 class NavigationBar(MPTTModel):

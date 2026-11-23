@@ -1,0 +1,76 @@
+name: DMOJ app validation
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: moj-app-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: dmoj-docker
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Lint with flake8
+        run: |
+          python3 -c 'import sys; assert sys.version_info >= (3, 11), sys.version'
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check flake8 flake8-import-order \
+            flake8-future-import flake8-commas flake8-logging-format flake8-quotes
+          .venv/bin/flake8 --extend-exclude=.venv
+
+  unit:
+    runs-on: dmoj-docker
+    timeout-minutes: 45
+    services:
+      mysql:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=18 --health-start-period=30s
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install unit test dependencies
+        run: |
+          python3 -c 'import sys; assert sys.version_info >= (3, 11), sys.version'
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential pkg-config default-libmysqlclient-dev python3-dev python3-venv
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check wheel
+          .venv/bin/python -m pip install --disable-pip-version-check -r requirements.txt
+          .venv/bin/python -m pip install --disable-pip-version-check mysqlclient coverage
+          sed "s/'HOST': 'localhost'/'HOST': 'mysql'/" .ci.settings.py > dmoj/local_settings.py
+      - name: Run Django unit tests
+        run: .venv/bin/coverage run --source=. manage.py test judge
+      - name: Generate coverage report
+        run: .venv/bin/coverage xml
+
+  styles:
+    runs-on: dmoj-docker
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install style compiler
+        run: npm install --global sass postcss-cli postcss autoprefixer
+      - name: Build style.css
+        run: ./make_style.sh
