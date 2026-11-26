@@ -6,7 +6,7 @@ django-reversion>=5
 django-social-share
 django-sortedm2m>=3.1.0
 django-impersonate
-dmoj-wpadmin @ git+https://github.com/DMOJ/dmoj-wpadmin.git
+dmoj-wpadmin @ git+https://git.home.arpa/MoklaEducation/moj-wpadmin.git@dfafe1b20d69e2e0f8cf625fecbb957414040b80
 lxml
 lxml_html_clean
 Pygments
@@ -22,14 +22,15 @@ jinja2
 django_jinja>=2.5.0
 llist
 requests
-django-fernet-fields @ git+https://github.com/DMOJ/django-fernet-fields.git
+django-fernet-fields @ git+https://git.home.arpa/MoklaEducation/moj-django-fernet-fields.git@eaea7e760472106c015f65535f4837a1189c4e7c
 pyotp
 qrcode[pil]
-jsonfield @ git+https://github.com/DMOJ/jsonfield.git
+jsonfield @ git+https://git.home.arpa/MoklaEducation/moj-jsonfield.git@560bdca857a69b4a5b2773a79d7511ebc628f339
 pymoss
 packaging<22
-celery
-ansi2html @ git+https://github.com/DMOJ/ansi2html.git
+celery[redis]
+django-redis
+ansi2html @ git+https://git.home.arpa/MoklaEducation/moj-ansi2html.git@485b4ad02cca1c078c35c3982e9c345b23905445
 sqlparse
 lupa
 netaddr
@@ -39,3 +40,5 @@ django-admin-sortable2
 icalendar
 # This is a celery dependency whose latest major version is breaking everything.
 importlib-metadata<5
+mysqlclient
+uwsgi

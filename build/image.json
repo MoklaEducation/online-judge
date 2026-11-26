@@ -1,0 +1,5 @@
+{
+  "repository": "https://git.home.arpa/MoklaEducation/moj-online-judge",
+  "python_parent": "python:3.11-slim-bookworm@sha256:94a8fee35252d06ab75856f15f12c7bae67b10e8a6da93c7fded82b2610926cd",
+  "node_parent": "node:16.20.2-bullseye-slim@sha256:503446c15c6236291222f8192513c2eb56a02a8949cbadf4fe78cce19815c734"
+}

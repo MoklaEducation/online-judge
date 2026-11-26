@@ -1,0 +1,6 @@
+[env]
+LAB_SOURCE_DIR = "{{ config_root }}"
+
+[tasks.build]
+description = "Build site images with the pinned shared lab toolkit; never deploy"
+file = "git::ssh://git@git.home.arpa:2222/MoklaEducation/lab.git//tooling/dagger/tasks/image?ref=ecbf8010b84ea5cdd321ce054b51a4f2c8770777"

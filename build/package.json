@@ -1,0 +1,16 @@
+{
+  "name": "moj-site-build",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {"node": "16.x"},
+  "overrides": {"node-releases": "2.0.27"},
+  "dependencies": {
+    "sass": "1.69.7",
+    "postcss-cli": "10.1.0",
+    "postcss": "8.4.31",
+    "autoprefixer": "10.4.16",
+    "qu": "0.1.0",
+    "simplesets": "1.2.0",
+    "ws": "8.22.1"
+  }
+}
