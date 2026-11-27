@@ -29,5 +29,8 @@ trigger is added.
 The push task delegates to the same shared build task. There is one toolkit pin,
 no source Go module and no separate bootstrap implementation. Operators use the
 existing SSH task URL; CI rewrites its Git transport to authenticated HTTPS
-using a source-only reader. Lab owns the narrow credential declarations, basic
+using a source-only reader and system Git (Mise's embedded Git backends do not
+honor the HTTP authentication headers). Dependency authentication is configured
+after checkout removes its own credentials, avoiding duplicate headers.
+Lab owns the narrow credential declarations, basic
 composition health, manual pull collection and deployment through Flux.

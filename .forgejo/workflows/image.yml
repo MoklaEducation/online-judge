@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 90
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_GIX: "false"
+      MISE_LIBGIT2: "false"
       SOURCE_READ_USERNAME: ${{ secrets.SOURCE_READ_USERNAME }}
       SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
     steps:
