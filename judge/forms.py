@@ -180,6 +180,8 @@ class CustomAuthenticationForm(AuthenticationForm):
         self.has_google_auth = self._has_social_auth('GOOGLE_OAUTH2')
         self.has_facebook_auth = self._has_social_auth('FACEBOOK')
         self.has_github_auth = self._has_social_auth('GITHUB_SECURE')
+        self.has_keycloak_auth = ('judge.social_auth.EducationDevOIDC' in settings.AUTHENTICATION_BACKENDS and
+                                 self._has_social_auth('OIDC'))
 
     def _has_social_auth(self, key):
         return (getattr(settings, 'SOCIAL_AUTH_%s_KEY' % key, None) and

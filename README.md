@@ -48,6 +48,48 @@ See it live at [dmoj.ca](https://dmoj.ca/)!
 
 Check out the install documentation at [docs.dmoj.ca](https://docs.dmoj.ca/#/site/installation). Feel free to reach out to us on [Discord](https://dmoj.ca/about/discord/) if you have any questions.
 
+### Keycloak dev login
+
+The source uses Django 5.2 LTS and social-auth's native OIDC backend. Deployment
+must enable `judge.social_auth.EducationDevOIDC` alongside
+`django.contrib.auth.backends.ModelBackend`, set `SOCIAL_AUTH_OIDC_KEY` to
+`code-dev-web`, and deliver `SOCIAL_AUTH_OIDC_SECRET` securely. The login option
+stays hidden without the backend and credentials. Existing social providers are
+unchanged; they need not be configured.
+
+This provider name (`oidc`) is permanently bound to
+`https://auth.home.arpa/realms/education-dev` and the validated `sub`, not email or
+username. The callback is `/complete/oidc/`. Native code handles discovery, JWT
+validation, state, nonce, PKCE S256 and trusted partial-pipeline restoration.
+Application policy requires the signed ID token's
+`resource_access.code-dev-web.roles` to contain `access`, including repeat and
+resumed login; the client must map this claim into ID tokens. UserInfo must
+contain the same subject. Expired onboarding must restart login.
+
+An email and boolean `email_verified: true` claim are required. Synthetic dev
+fixture addresses may be marked verified by the operator; this does not establish
+real-user email ownership. SMTP and real-user enrollment remain outside the pilot.
+OIDC never associates by email, username, or an unrelated authenticated local
+account. New accounts retain username/Profile onboarding and have unusable
+passwords and no staff/superuser privileges. Curated DMOJ grants survive login.
+Reviewed linking of existing accounts is a separate, deferred procedure.
+
+Bearer tokens are removed before partial onboarding storage. Completed links
+retain only the subject in extra data; partials temporarily retain native
+validated claims. Local logout only clears the Django session. To also end
+Keycloak SSO, use Keycloak's account-console logout; DMOJ does not implement
+single logout or retain an ID token for it. Immediate revocation requires
+removing Keycloak admission/ending its sessions **and** disabling the DMOJ user
+and invalidating that user's Django sessions, including cached copies. Role
+removal alone blocks subsequent authentication, not existing Django sessions.
+The runtime owner must provide trusted home-CA HTTPS, the approved eight-hour
+non-sliding session policy, and coordinated configuration/secret rollout before
+enabling this provider.
+
+Run `python manage.py test judge.tests` with the usual test database configured
+for the focused authentication cases; `python manage.py test judge` also checks
+the existing application regressions.
+
 ## Screenshots
 
 ### Sleek problem statements
