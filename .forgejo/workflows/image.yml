@@ -25,6 +25,11 @@ jobs:
       SOURCE_READ_USERNAME: ${{ secrets.SOURCE_READ_USERNAME }}
       SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - name: Configure read-only Git access for dependencies and the shared toolkit
         shell: bash
         run: |
@@ -42,11 +47,6 @@ jobs:
             echo GIT_CONFIG_KEY_2=url.https://git.home.arpa/.insteadOf
             echo GIT_CONFIG_VALUE_2=ssh://git@git.home.arpa:2222/
           } >> "$GITHUB_ENV"
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
       - name: Build the exact event merge preview
         if: github.event_name == 'pull_request'
         shell: bash
