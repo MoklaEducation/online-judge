@@ -14,6 +14,7 @@ from django.forms import BooleanField, CharField, ChoiceField, Form, ModelForm, 
 from django.urls import reverse_lazy
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _, ngettext_lazy
+from social_core.backends.utils import load_backends
 
 from judge.models import Contest, Language, Organization, Problem, ProblemPointsVote, Profile, Submission, \
     WebAuthnCredential
@@ -180,6 +181,9 @@ class CustomAuthenticationForm(AuthenticationForm):
         self.has_google_auth = self._has_social_auth('GOOGLE_OAUTH2')
         self.has_facebook_auth = self._has_social_auth('FACEBOOK')
         self.has_github_auth = self._has_social_auth('GITHUB_SECURE')
+        self.has_oidc_auth = bool('oidc' in load_backends(settings.AUTHENTICATION_BACKENDS) and
+                                  self._has_social_auth('OIDC'))
+        self.oidc_title = settings.SOCIAL_AUTH_OIDC_TITLE
 
     def _has_social_auth(self, key):
         return (getattr(settings, 'SOCIAL_AUTH_%s_KEY' % key, None) and
