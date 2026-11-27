@@ -1,8 +1,10 @@
+import hashlib
+import json
 import math
 import re
 from operator import itemgetter
 from time import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from django import forms
 from django.contrib.auth.models import User
@@ -17,24 +19,33 @@ from social_core.exceptions import (AuthConfigurationError, AuthPolicyError, Aut
                                     SocialAuthBaseException)
 from social_core.pipeline.partial import partial
 from social_django.middleware import SocialAuthExceptionMiddleware as OldSocialAuthExceptionMiddleware
+from social_django.utils import is_valid_https_url
 
 from judge.forms import ProfileForm
 from judge.models import Language, Profile
 
 
-class EducationDevOIDC(OpenIdConnectAuth):
+class OIDCAuth(OpenIdConnectAuth):
     name = 'oidc'
-    title = 'Keycloak'
-    OIDC_ENDPOINT = 'https://auth.home.arpa/realms/education-dev'
-    ID_TOKEN_ISSUER = OIDC_ENDPOINT
+    title = 'OpenID Connect'
+    ID_KEY = 'iss+sub'
     DEFAULT_USE_PKCE = True
 
     def validate_configuration(self):
+        for name in ('OIDC_ENDPOINT', 'KEY', 'SECRET', 'ACCESS_ROLE'):
+            value = self.setting(name)
+            if not isinstance(value, str) or not value.strip():
+                raise AuthConfigurationError(self, code='missing_setting', parameter=name)
+        endpoint = self.oidc_endpoint()
+        if not is_valid_https_url(endpoint):
+            raise AuthConfigurationError(self, code='invalid_setting', parameter='OIDC_ENDPOINT')
+        parsed = urlsplit(endpoint)
+        if (parsed.username or parsed.password or parsed.query or parsed.fragment or
+                endpoint != endpoint.strip() or endpoint.endswith('/')):
+            raise AuthConfigurationError(self, code='invalid_setting', parameter='OIDC_ENDPOINT')
         expected = {
-            'OIDC_ENDPOINT': self.OIDC_ENDPOINT,
-            'ID_TOKEN_ISSUER': self.ID_TOKEN_ISSUER,
-            'KEY': 'code-dev-web',
-            'ID_KEY': 'sub',
+            'ID_TOKEN_ISSUER': endpoint,
+            'ID_KEY': self.ID_KEY,
             'USE_PKCE': True,
             'PKCE_CODE_CHALLENGE_METHOD': 'S256',
             'VERIFY_SSL': True,
@@ -42,11 +53,21 @@ class EducationDevOIDC(OpenIdConnectAuth):
             'JWT_DECODE_OPTIONS': {},
         }
         for name, value in expected.items():
-            if self.setting(name, None if name == 'KEY' else value) != value:
+            actual = self.setting(name, value)
+            if actual != value or isinstance(value, bool) and actual is not value:
                 raise AuthConfigurationError(self, code='invalid_setting', parameter=name)
-        secret = self.setting('SECRET')
-        if not isinstance(secret, str) or not secret:
-            raise AuthConfigurationError(self, code='missing_setting', parameter='SECRET')
+
+    def id_token_issuer(self):
+        return self.oidc_endpoint()
+
+    def get_user_id(self, details, response):
+        claims = self.id_token or {}
+        for name in ('iss', 'sub'):
+            if not isinstance(claims.get(name), str) or not claims[name]:
+                raise AuthResponseError(self, code='missing_claim', claim=name, stage='pipeline')
+        # Fit issuer+subject into native UID storage without ambiguous delimiters.
+        identity = json.dumps([claims['iss'], claims['sub']], separators=(',', ':'))
+        return hashlib.sha256(identity.encode()).hexdigest()
 
     def auth_url(self):
         self.validate_configuration()
@@ -60,16 +81,20 @@ class EducationDevOIDC(OpenIdConnectAuth):
         self.validate_configuration()
         claims = self.id_token or {}
         expiry = claims.get('exp')
+        client_id = self.setting('KEY')
         resource_access = claims.get('resource_access')
-        client = resource_access.get('code-dev-web') if isinstance(resource_access, dict) else None
+        client = resource_access.get(client_id) if isinstance(resource_access, dict) else None
         roles = client.get('roles') if isinstance(client, dict) else None
-        if (claims.get('iss') != self.ID_TOKEN_ISSUER or
+        audience = claims.get('aud')
+        audiences = [audience] if isinstance(audience, str) else audience
+        if (claims.get('iss') != self.id_token_issuer() or
                 not isinstance(claims.get('sub'), str) or not claims['sub'] or
+                not isinstance(audiences, list) or client_id not in audiences or
+                claims.get('azp', client_id) != client_id or
                 isinstance(expiry, bool) or not isinstance(expiry, (int, float)) or
                 not math.isfinite(expiry) or expiry <= time() or
-                not isinstance(roles, list) or 'access' not in roles):
-            raise AuthPolicyError(self, 'Keycloak access is missing or expired. Restart login or contact an admin.',
-                                  code='authentication_disallowed', stage='pipeline')
+                not isinstance(roles, list) or self.setting('ACCESS_ROLE') not in roles):
+            raise AuthPolicyError(self, code='authentication_disallowed', stage='pipeline')
         if pipeline_index == 0:
             self._validate_unbound_authenticated_user(kwargs.get('user'), kwargs.get('response', {}))
 
@@ -85,7 +110,7 @@ class EducationDevOIDC(OpenIdConnectAuth):
         return super().validate_userinfo_sub(userinfo)
 
     def extra_data(self, user, uid, response, details, pipeline_kwargs):
-        return {'sub': uid}
+        return {'iss': self.id_token['iss'], 'sub': self.id_token['sub']}
 
 
 class GitHubSecureEmailOAuth2(GithubOAuth2):
@@ -117,9 +142,8 @@ def slugify_username(username, renotword=re.compile(r'[^\w]')):
 def verify_email(backend, details, *args, **kwargs):
     if not details['email']:
         raise AuthResponseError(backend, code='profile_email_missing', claim='email', stage='pipeline')
-    if isinstance(backend, EducationDevOIDC) and backend.get_email_verified(kwargs.get('response', {})) is not True:
-        raise AuthPolicyError(backend, 'A verified email claim is required for Keycloak onboarding.',
-                              code='authentication_disallowed', stage='pipeline')
+    if isinstance(backend, OIDCAuth) and backend.get_email_verified(kwargs.get('response', {})) is not True:
+        raise AuthPolicyError(backend, code='authentication_disallowed', claim='email_verified', stage='pipeline')
 
 
 class UsernameForm(forms.Form):

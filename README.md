@@ -48,23 +48,47 @@ See it live at [dmoj.ca](https://dmoj.ca/)!
 
 Check out the install documentation at [docs.dmoj.ca](https://docs.dmoj.ca/#/site/installation). Feel free to reach out to us on [Discord](https://dmoj.ca/about/discord/) if you have any questions.
 
-### Keycloak dev login
+### OIDC login
 
-The source uses Django 5.2 LTS and social-auth's native OIDC backend. Deployment
-must enable `judge.social_auth.EducationDevOIDC` alongside
-`django.contrib.auth.backends.ModelBackend`, set `SOCIAL_AUTH_OIDC_KEY` to
-`code-dev-web`, and deliver `SOCIAL_AUTH_OIDC_SECRET` securely. The login option
-stays hidden without the backend and credentials. Existing social providers are
-unchanged; they need not be configured.
+The source uses Django 5.2 LTS and social-auth's native OIDC backend. OIDC is
+opt-in: enable `judge.social_auth.OIDCAuth` in the deployment's
+`AUTHENTICATION_BACKENDS`, preserving `django.contrib.auth.backends.ModelBackend`
+for recovery. Issuer, client ID, client access role and secret are required
+runtime settings, with no deployment-specific defaults. For example, the
+approved dev Keycloak deployment uses these nonsecret settings:
 
-This provider name (`oidc`) is permanently bound to
-`https://auth.home.arpa/realms/education-dev` and the validated `sub`, not email or
-username. The callback is `/complete/oidc/`. Native code handles discovery, JWT
+```python
+SOCIAL_AUTH_OIDC_OIDC_ENDPOINT = 'https://auth.home.arpa/realms/education-dev'
+SOCIAL_AUTH_OIDC_KEY = 'code-dev-web'
+SOCIAL_AUTH_OIDC_ACCESS_ROLE = 'access'
+SOCIAL_AUTH_OIDC_TITLE = 'Keycloak'
+```
+
+Deliver `SOCIAL_AUTH_OIDC_SECRET` through protected deployment configuration.
+Missing or unsafe settings for an enabled backend stop Django startup, including
+management commands, before the existing startup profile reconciliation. Issuer
+must be an HTTPS URL without credentials, query, fragment or trailing slash.
+The endpoint is also the expected ID-token issuer; a separately supplied
+`SOCIAL_AUTH_OIDC_ID_TOKEN_ISSUER` must match it. Startup validation is local:
+it does not prove provider reachability, CA trust or secret correctness.
+
+The form detects the native `oidc` provider name, not a Python class name, and
+uses `SOCIAL_AUTH_OIDC_TITLE` (default: "OpenID Connect") as its login label.
+Existing social providers are unchanged and need not be configured.
+The callback remains `/complete/oidc/`. Native code handles discovery, JWT
 validation, state, nonce, PKCE S256 and trusted partial-pipeline restoration.
 Application policy requires the signed ID token's
-`resource_access.code-dev-web.roles` to contain `access`, including repeat and
-resumed login; the client must map this claim into ID tokens. UserInfo must
-contain the same subject. Expired onboarding must restart login.
+`resource_access[configured_client].roles` to contain the configured access role,
+including repeat and resumed login. The provider/client must map this claim
+into ID tokens. UserInfo must contain the same subject. Expired onboarding or a
+changed issuer/client/role requires restarting login.
+
+Links use a stable SHA-256 UID of the issuer/subject tuple, with `id_key=iss+sub`,
+so the same subject in another realm cannot reuse an account. This hash is only
+an identifier encoding for bounded native UID storage, not JWT validation.
+Issuer and subject are retained in minimal extra data for review. Earlier
+subject-only links are not automatically migrated or associated by email; any
+existing-account linking still needs an explicit reviewed procedure.
 
 An email and boolean `email_verified: true` claim are required. Synthetic dev
 fixture addresses may be marked verified by the operator; this does not establish
@@ -75,7 +99,7 @@ passwords and no staff/superuser privileges. Curated DMOJ grants survive login.
 Reviewed linking of existing accounts is a separate, deferred procedure.
 
 Bearer tokens are removed before partial onboarding storage. Completed links
-retain only the subject in extra data; partials temporarily retain native
+retain only issuer and subject in extra data; partials temporarily retain native
 validated claims. Local logout only clears the Django session. To also end
 Keycloak SSO, use Keycloak's account-console logout; DMOJ does not implement
 single logout or retain an ID token for it. Immediate revocation requires
@@ -86,9 +110,12 @@ The runtime owner must provide trusted home-CA HTTPS, the approved eight-hour
 non-sliding session policy, and coordinated configuration/secret rollout before
 enabling this provider.
 
-Run `python manage.py test judge.tests` with the usual test database configured
-for the focused authentication cases; `python manage.py test judge` also checks
-the existing application regressions.
+OIDC tests live in `judge/tests/test_oidc.py`, with configuration and login cases
+separated for extension. Run `python manage.py test judge.tests.test_oidc` with
+the usual test database/cache configured; `python manage.py test judge.tests`
+discovers the package and `python manage.py test judge` also checks the existing
+application regressions. No live identity provider is required for these tests;
+they are not wired into CI.
 
 ## Screenshots
 

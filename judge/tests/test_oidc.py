@@ -2,11 +2,13 @@ from time import time
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+from django.apps import apps
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import AnonymousUser, Group, Permission, User
 from django.contrib.sessions.backends.cached_db import SessionStore
+from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from social_core.exceptions import AuthConfigurationError, AuthPolicyError, AuthResponseError, AuthSessionError
 from social_django.models import DjangoStorage, Partial, UserSocialAuth
@@ -14,11 +16,79 @@ from social_django.strategy import DjangoStrategy
 
 from judge.forms import CustomAuthenticationForm
 from judge.models import Language, Profile
-from judge.social_auth import EducationDevOIDC
+from judge.social_auth import OIDCAuth
+
+ISSUER = 'https://login.example.test/realms/school'
+CLIENT_ID = 'judge-web'
+ACCESS_ROLE = 'login'
+OIDC_SETTINGS = {
+    'AUTHENTICATION_BACKENDS': ['judge.social_auth.OIDCAuth', 'django.contrib.auth.backends.ModelBackend'],
+    'SOCIAL_AUTH_OIDC_OIDC_ENDPOINT': ISSUER,
+    'SOCIAL_AUTH_OIDC_KEY': CLIENT_ID,
+    'SOCIAL_AUTH_OIDC_SECRET': 'test-only',
+    'SOCIAL_AUTH_OIDC_ACCESS_ROLE': ACCESS_ROLE,
+}
 
 
-@override_settings(SOCIAL_AUTH_OIDC_KEY='code-dev-web', SOCIAL_AUTH_OIDC_SECRET='test-only')
-class KeycloakLoginTests(TestCase):
+class AlternateOIDCAuth(OIDCAuth):
+    pass
+
+
+@override_settings(**OIDC_SETTINGS)
+class OIDCConfigurationTests(SimpleTestCase):
+    def test_enabled_backend_fails_at_startup_without_required_settings(self):
+        for key in ('OIDC_ENDPOINT', 'KEY', 'SECRET', 'ACCESS_ROLE'):
+            setting = 'SOCIAL_AUTH_OIDC_' + key
+            with self.subTest(setting=setting), override_settings(**{setting: None}):
+                with patch.object(OIDCAuth, 'oidc_config') as discovery:
+                    with self.assertRaises(ImproperlyConfigured) as error:
+                        apps.get_app_config('judge').ready()
+                    self.assertIn(setting, str(error.exception))
+                    self.assertNotIn(OIDC_SETTINGS['SOCIAL_AUTH_OIDC_SECRET'], str(error.exception))
+                    discovery.assert_not_called()
+
+    def test_invalid_or_unsafe_settings_fail_at_startup(self):
+        invalid = (
+            ('OIDC_ENDPOINT', 'http://login.example.test'),
+            ('OIDC_ENDPOINT', 'not-a-url'),
+            ('OIDC_ENDPOINT', ISSUER + '/'),
+            ('OIDC_ENDPOINT', ISSUER + '?other=realm'),
+            ('OIDC_ENDPOINT', 'https://user:password@login.example.test/realms/school'),
+            ('ID_TOKEN_ISSUER', 'https://login.example.test/realms/other'),
+            ('ID_KEY', 'email'),
+            ('USE_PKCE', False),
+            ('PKCE_CODE_CHALLENGE_METHOD', 'plain'),
+            ('VERIFY_SSL', False),
+            ('JWT_DECODE_OPTIONS', {'verify_signature': False}),
+        )
+        for key, value in invalid:
+            with self.subTest(setting=key), override_settings(**{'SOCIAL_AUTH_OIDC_' + key: value}):
+                with self.assertRaises(ImproperlyConfigured):
+                    apps.get_app_config('judge').ready()
+
+    def test_login_option_uses_provider_name_and_runtime_label(self):
+        with override_settings(
+            AUTHENTICATION_BACKENDS=[
+                'judge.tests.test_oidc.AlternateOIDCAuth', 'django.contrib.auth.backends.ModelBackend',
+            ],
+            SOCIAL_AUTH_OIDC_TITLE='School sign-in',
+        ):
+            form = CustomAuthenticationForm()
+            self.assertTrue(form.has_oidc_auth)
+            self.assertEqual(form.oidc_title, 'School sign-in')
+        with override_settings(AUTHENTICATION_BACKENDS=['django.contrib.auth.backends.ModelBackend']):
+            self.assertFalse(CustomAuthenticationForm().has_oidc_auth)
+        with override_settings(SOCIAL_AUTH_OIDC_SECRET=None):
+            self.assertFalse(CustomAuthenticationForm().has_oidc_auth)
+
+    def test_plain_protocol_backend_cannot_bypass_application_policy(self):
+        with override_settings(AUTHENTICATION_BACKENDS=['social_core.backends.open_id_connect.OpenIdConnectAuth']):
+            with self.assertRaises(ImproperlyConfigured):
+                apps.get_app_config('judge').ready()
+
+
+@override_settings(**OIDC_SETTINGS)
+class OIDCLoginTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.language = Language.get_python3()
@@ -29,11 +99,11 @@ class KeycloakLoginTests(TestCase):
         self.request.session = SessionStore()
         self.backend = self.backend_for(self.request)
         self.claims = {
-            'iss': EducationDevOIDC.ID_TOKEN_ISSUER,
+            'iss': ISSUER,
             'sub': 'pilot-subject',
-            'aud': 'code-dev-web',
+            'aud': CLIENT_ID,
             'exp': int(time()) + 300,
-            'resource_access': {'code-dev-web': {'roles': ['access']}},
+            'resource_access': {CLIENT_ID: {'roles': [ACCESS_ROLE]}},
         }
         self.backend.id_token = self.claims
         self.response = {
@@ -47,7 +117,7 @@ class KeycloakLoginTests(TestCase):
         }
 
     def backend_for(self, request):
-        return EducationDevOIDC(DjangoStrategy(DjangoStorage, request), redirect_uri='/complete/oidc/')
+        return OIDCAuth(DjangoStrategy(DjangoStorage, request), redirect_uri='/complete/oidc/')
 
     def start(self, user=None):
         with patch('judge.social_auth.render', return_value=HttpResponse('onboarding')):
@@ -56,12 +126,14 @@ class KeycloakLoginTests(TestCase):
     def test_denied_claims_never_start_onboarding(self):
         invalid = (
             {},
-            dict(self.claims, iss='https://auth.home.arpa/realms/other'),
+            dict(self.claims, iss='https://login.example.test/realms/other'),
             dict(self.claims, sub=''),
+            dict(self.claims, aud='other-client'),
+            dict(self.claims, azp='other-client'),
             dict(self.claims, exp=time() - 1),
             dict(self.claims, exp=float('inf')),
-            dict(self.claims, resource_access={'other-client': {'roles': ['access']}}),
-            dict(self.claims, resource_access={'code-dev-web': {'roles': 'access'}}),
+            dict(self.claims, resource_access={'other-client': {'roles': [ACCESS_ROLE]}}),
+            dict(self.claims, resource_access={CLIENT_ID: {'roles': ACCESS_ROLE}}),
         )
         for claims in invalid:
             with self.subTest(claims=claims):
@@ -114,6 +186,8 @@ class KeycloakLoginTests(TestCase):
         self.assertFalse(UserSocialAuth.objects.exists())
 
     def test_repeat_login_preserves_curated_privileges_and_identity(self):
+        self.claims['sub'] = 's' * 255
+        self.response['sub'] = self.claims['sub']
         user = User.objects.create_user('curated', email='curated@example.invalid', is_staff=True)
         Profile.objects.create(user=user, language=self.language)
         group = Group.objects.create(name='curated-setters')
@@ -121,7 +195,9 @@ class KeycloakLoginTests(TestCase):
         group.permissions.add(permission)
         user.groups.add(group)
         user.user_permissions.add(permission)
-        social = UserSocialAuth.objects.create(user=user, provider='oidc', uid=self.claims['sub'], id_key='sub')
+        social = UserSocialAuth.objects.create(
+            user=user, provider='oidc', uid=self.backend.get_user_id({}, self.response), id_key='iss+sub',
+        )
         password = user.password
         result = self.start()
         user.refresh_from_db()
@@ -134,11 +210,31 @@ class KeycloakLoginTests(TestCase):
         self.assertFalse(user.is_superuser)
         self.assertEqual(list(user.groups.all()), [group])
         self.assertEqual(list(user.user_permissions.all()), [permission])
-        self.assertEqual(social.extra_data, {'sub': self.claims['sub']})
+        self.assertEqual(social.extra_data, {'iss': ISSUER, 'sub': self.claims['sub']})
         self.backend.id_token = dict(self.claims, resource_access={})
         with self.assertRaises(AuthPolicyError):
             self.start()
         self.assertEqual(UserSocialAuth.objects.count(), 1)
+
+    def test_same_subject_from_another_issuer_cannot_reuse_an_account(self):
+        user = User.objects.create_user('curated', email=self.response['email'], is_staff=True)
+        Profile.objects.create(user=user, language=self.language)
+        old_uid = self.backend.get_user_id({}, self.response)
+        UserSocialAuth.objects.create(user=user, provider='oidc', uid=old_uid, id_key='iss+sub')
+        other_issuer = 'https://login.example.test/realms/another-school'
+        with override_settings(SOCIAL_AUTH_OIDC_OIDC_ENDPOINT=other_issuer):
+            self.backend = self.backend_for(self.request)
+            self.backend.id_token = dict(self.claims, iss=other_issuer)
+            with self.assertRaises(AuthSessionError):
+                self.start(user=user)
+            self.request.POST = {'username': 'other_school'}
+            self.start()
+            new = User.objects.get(username='other_school')
+            self.assertNotEqual(new.pk, user.pk)
+            self.assertFalse(new.is_staff)
+            self.assertNotEqual(old_uid, self.backend.get_user_id({}, self.response))
+        user.refresh_from_db()
+        self.assertTrue(user.is_staff)
 
     def test_partial_resume_rechecks_expiry_before_username_and_profile_writes(self):
         for post in ({}, {'username': 'pilot_resume'}):
@@ -160,35 +256,39 @@ class KeycloakLoginTests(TestCase):
                 after = (User.objects.count(), Profile.objects.count(), UserSocialAuth.objects.count())
                 self.assertEqual(counts, after)
 
-    def test_issuer_client_and_pkce_policy_cannot_be_reconfigured(self):
+    def test_partial_resume_rechecks_changed_issuer_client_and_role(self):
+        self.claims['resource_access']['other-client'] = {'roles': [ACCESS_ROLE]}
+        self.start()
+        partial = self.backend.strategy.partial_load(self.request.session['partial_pipeline_token'])
         for key, value in (
-            ('OIDC_ENDPOINT', 'https://auth.home.arpa/realms/other'),
-            ('ID_TOKEN_ISSUER', 'https://auth.home.arpa/realms/other'),
+            ('OIDC_ENDPOINT', 'https://login.example.test/realms/other'),
             ('KEY', 'other-client'),
-            ('ID_KEY', 'email'),
-            ('USE_PKCE', False),
-            ('PKCE_CODE_CHALLENGE_METHOD', 'plain'),
-            ('VERIFY_SSL', False),
-            ('JWT_DECODE_OPTIONS', {'verify_signature': False}),
+            ('ACCESS_ROLE', 'other-role'),
         ):
             with self.subTest(setting=key), override_settings(**{'SOCIAL_AUTH_OIDC_' + key: value}):
-                with self.assertRaises(AuthConfigurationError):
-                    self.backend.auth_url()
+                resumed = self.backend_for(self.request)
+                with self.assertRaises(AuthPolicyError):
+                    resumed.continue_pipeline(partial)
+                self.assertFalse(User.objects.exists())
+                self.assertFalse(Profile.objects.exists())
 
-    def test_keycloak_login_is_optional_and_uses_native_pkce_callback(self):
-        discovery = {
-            'authorization_endpoint': EducationDevOIDC.OIDC_ENDPOINT + '/protocol/openid-connect/auth',
-        }
+    def test_native_pkce_callback_and_local_recovery_remain_available(self):
+        discovery = {'authorization_endpoint': ISSUER + '/protocol/openid-connect/auth'}
         with patch.object(self.backend, 'oidc_config', return_value=discovery):
             parameters = parse_qs(urlsplit(self.backend.auth_url()).query)
+        self.assertEqual(parameters['client_id'], [CLIENT_ID])
         self.assertEqual(parameters['code_challenge_method'], ['S256'])
         self.assertTrue(parameters['code_challenge'][0])
         self.assertTrue(parameters['nonce'][0])
         self.assertEqual(reverse('social:complete', args=['oidc']), '/complete/oidc/')
-        self.assertTrue(CustomAuthenticationForm().has_keycloak_auth)
         with override_settings(AUTHENTICATION_BACKENDS=['django.contrib.auth.backends.ModelBackend']):
-            self.assertFalse(CustomAuthenticationForm().has_keycloak_auth)
-        with override_settings(SOCIAL_AUTH_OIDC_SECRET=None):
-            self.assertFalse(CustomAuthenticationForm().has_keycloak_auth)
             recovery = User.objects.create_user('local_recovery', password='test-only')
             self.assertEqual(authenticate(username='local_recovery', password='test-only'), recovery)
+        with override_settings(SOCIAL_AUTH_OIDC_SECRET=None):
+            with self.assertRaises(AuthConfigurationError):
+                self.backend.auth_url()
+
+    def test_valid_startup_configuration_does_not_fetch_discovery(self):
+        with patch.object(OIDCAuth, 'oidc_config') as discovery:
+            apps.get_app_config('judge').ready()
+            discovery.assert_not_called()

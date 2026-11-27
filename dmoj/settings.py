@@ -574,7 +574,6 @@ AUTHENTICATION_BACKENDS = (
     'social_core.backends.google.GoogleOAuth2',
     'social_core.backends.facebook.FacebookOAuth2',
     'judge.social_auth.GitHubSecureEmailOAuth2',
-    'judge.social_auth.EducationDevOIDC',
     'django.contrib.auth.backends.ModelBackend',
 )
 
@@ -601,6 +600,7 @@ SOCIAL_AUTH_OIDC_PIPELINE = tuple(
     if step != 'social_core.pipeline.social_auth.associate_by_email'
 )
 SOCIAL_AUTH_OIDC_USER_FIELDS = ['username', 'email']
+SOCIAL_AUTH_OIDC_TITLE = _('OpenID Connect')
 
 SOCIAL_AUTH_GITHUB_SECURE_SCOPE = ['user:email']
 SOCIAL_AUTH_FACEBOOK_SCOPE = ['email']
