@@ -22,6 +22,7 @@ jinja2
 django_jinja>=2.5.0
 llist
 requests
+websocket-client
 django-fernet-fields @ git+https://git.home.arpa/MoklaEducation/moj-django-fernet-fields.git@eaea7e760472106c015f65535f4837a1189c4e7c
 pyotp
 qrcode[pil]

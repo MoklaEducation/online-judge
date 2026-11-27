@@ -15,6 +15,8 @@ publishing, exporting archives or deploying. Lock refresh is explicit; review
 `pylock.toml` and `package-lock.json` before merging. OS packages and parent
 images are pinned separately. First-party Git dependencies use reviewed fork
 commits; changing a library requires updating the consuming declaration/lock.
+Runtime adapters, including Redis/Celery and the WebSocket client, are declared
+here rather than inherited from a retained platform dependency bundle.
 
 Initialize `resources/libs` at its recorded Gitlink before building. The site
 does not follow its latest remote branch during an image build.
