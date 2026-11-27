@@ -3,7 +3,7 @@ LAB_SOURCE_DIR = "{{ config_root }}"
 
 [tasks.build]
 description = "Build site images with the pinned shared lab toolkit; never deploy"
-file = "git::ssh://git@git.home.arpa:2222/MoklaEducation/lab.git//tooling/dagger/tasks/image?ref=353beabd8183f65ca4c1145c00c819e14b8753a7"
+file = "git::ssh://git@git.home.arpa:2222/MoklaEducation/lab.git//tooling/dagger/tasks/image?ref=1643b2db702b0c58aa37df3d00e426ac88897b13"
 
 [tasks.push]
 description = "Publish the site group from trusted main Actions; never deploy"
