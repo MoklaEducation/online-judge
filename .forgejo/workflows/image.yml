@@ -1,0 +1,79 @@
+name: Site images
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-images-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  images:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: dmoj-docker
+    timeout-minutes: 90
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      SOURCE_READ_USERNAME: ${{ secrets.SOURCE_READ_USERNAME }}
+      SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+    steps:
+      - name: Configure read-only Git access for dependencies and the shared toolkit
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${SOURCE_READ_USERNAME:?Missing source reader}"
+          : "${SOURCE_READ_TOKEN:?Missing source read token}"
+          header=$(printf '%s:%s' "$SOURCE_READ_USERNAME" "$SOURCE_READ_TOKEN" | base64 -w0)
+          echo "::add-mask::$header"
+          {
+            echo GIT_CONFIG_COUNT=3
+            echo GIT_CONFIG_KEY_0=http.https://git.home.arpa/.extraHeader
+            echo "GIT_CONFIG_VALUE_0=Authorization: Basic $header"
+            echo GIT_CONFIG_KEY_1=http.followRedirects
+            echo GIT_CONFIG_VALUE_1=false
+            echo GIT_CONFIG_KEY_2=url.https://git.home.arpa/.insteadOf
+            echo GIT_CONFIG_VALUE_2=ssh://git@git.home.arpa:2222/
+          } >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the exact event merge preview
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_BASE" =~ ^[0-9a-f]{40}$ && "$PR_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(git rev-parse HEAD)" == "$PR_HEAD" ]]
+          git cat-file -e "$PR_BASE^{commit}"
+          git checkout --detach "$PR_BASE"
+          git -c user.name='Mokla CI' -c user.email=ci@home.arpa merge --no-commit --no-ff "$PR_HEAD"
+      - name: Initialize the selected assets Gitlink
+        run: git submodule update --init --recursive
+      - uses: https://github.com/jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
+        with:
+          version: "2026.6.11"
+          sha256: 4c1036af15efea3a4d83f13481132ec7d7dda15e7ec5869dd70a64072bf1a6c9
+          cache: false
+          github_token: ""
+      - name: Build without publication
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        run: mise run build
+      - name: Publish the trusted main site group; never deploy
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          ZOT_PUBLISHER_USERNAME: ${{ secrets.ZOT_PUBLISHER_USERNAME }}
+          ZOT_PUBLISHER_PASSWORD: ${{ secrets.ZOT_PUBLISHER_PASSWORD }}
+        run: mise run push
