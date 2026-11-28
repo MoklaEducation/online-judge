@@ -74,6 +74,8 @@ it does not prove provider reachability, CA trust or secret correctness.
 
 The form detects the native `oidc` provider name, not a Python class name, and
 uses `SOCIAL_AUTH_OIDC_TITLE` (default: "OpenID Connect") as its login label.
+The OIDC button submits a CSRF-protected POST, as required by social-auth's
+login-start view, and preserves the requested destination.
 Existing social providers are unchanged and need not be configured.
 The callback remains `/complete/oidc/`. Native code handles discovery, JWT
 validation, state, nonce, PKCE S256 and trusted partial-pipeline restoration.
