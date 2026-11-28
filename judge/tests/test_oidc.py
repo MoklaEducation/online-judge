@@ -1,3 +1,5 @@
+import re
+from html.parser import HTMLParser
 from time import time
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -8,7 +10,7 @@ from django.contrib.auth.models import AnonymousUser, Group, Permission, User
 from django.contrib.sessions.backends.cached_db import SessionStore
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
-from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from social_core.exceptions import AuthConfigurationError, AuthPolicyError, AuthResponseError, AuthSessionError
 from social_django.models import DjangoStorage, Partial, UserSocialAuth
@@ -32,6 +34,17 @@ OIDC_SETTINGS = {
 
 class AlternateOIDCAuth(OIDCAuth):
     pass
+
+
+class _FormInputs(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.values = {}
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == 'input' and 'name' in attrs:
+            self.values[attrs['name']] = attrs.get('value', '')
 
 
 @override_settings(**OIDC_SETTINGS)
@@ -118,6 +131,29 @@ class OIDCLoginTests(TestCase):
 
     def backend_for(self, request):
         return OIDCAuth(DjangoStrategy(DjangoStorage, request), redirect_uri='/complete/oidc/')
+
+    def test_login_button_starts_oidc_with_csrf_protected_post(self):
+        client = Client(enforce_csrf_checks=True)
+        next_url = '/problems/'
+        page = client.get(reverse('auth_login'), {'next': next_url})
+        self.assertEqual(page.status_code, 200)
+        begin = reverse('social:begin', args=['oidc'])
+        form = re.search(r'<form action="%s" method="post">(.*?)</form>' % re.escape(begin),
+                         page.content.decode(), re.DOTALL)
+        self.assertIsNotNone(form)
+        inputs = _FormInputs()
+        inputs.feed(form.group(1))
+        self.assertTrue(inputs.values['csrfmiddlewaretoken'])
+        self.assertEqual(inputs.values['next'], next_url)
+        self.assertEqual(client.post(begin, {'next': next_url}).status_code, 403)
+        discovery = {'authorization_endpoint': ISSUER + '/protocol/openid-connect/auth'}
+        with patch.object(OIDCAuth, 'oidc_config', return_value=discovery):
+            response = client.post(begin, inputs.values)
+        self.assertEqual(response.status_code, 302)
+        parameters = parse_qs(urlsplit(response.url).query)
+        self.assertEqual(parameters['client_id'], [CLIENT_ID])
+        self.assertEqual(parameters['code_challenge_method'], ['S256'])
+        self.assertEqual(client.session['next'], next_url)
 
     def start(self, user=None):
         with patch('judge.social_auth.render', return_value=HttpResponse('onboarding')):
